@@ -1,0 +1,236 @@
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <Adafruit_BMP280.h>
+#include <DHT.h>
+
+// --------------------
+// PANTALLA LCD I2C
+// --------------------
+LiquidCrystal_I2C lcd(0x27, 16, 2); 
+// Si no funciona, prueba con 0x3F
+
+// --------------------
+// DHT
+// --------------------
+#define DHTPIN 2
+#define DHTTYPE DHT11   // Cambia a DHT22 si usarás DHT22 real
+DHT dht(DHTPIN, DHTTYPE);
+
+// --------------------
+// BMP280
+// --------------------
+Adafruit_BMP280 bmp;
+
+// --------------------
+// PINES
+// --------------------
+#define POT_PIN A0
+
+#define LED_ROJO   9
+#define LED_VERDE 10
+#define LED_AZUL  11
+
+#define BUZZER 6
+
+#define BTN_UP   3
+#define BTN_DOWN 4
+#define BTN_MODE 5
+
+// --------------------
+// VARIABLES
+// --------------------
+float temperaturaDHT = 0;
+float humedad = 0;
+float temperaturaBMP = 0;
+float presion = 0;
+int co2 = 0;
+
+int pantalla = 0;
+
+float umbralTemp = 30.0;
+float umbralHum = 70.0;
+int umbralCO2 = 700;
+
+unsigned long ultimoTiempoLectura = 0;
+unsigned long intervaloLectura = 2000;
+
+unsigned long ultimoBoton = 0;
+unsigned long debounce = 200;
+
+// --------------------
+// FUNCIONES
+// --------------------
+void ledsOff() {
+  digitalWrite(LED_ROJO, LOW);
+  digitalWrite(LED_VERDE, LOW);
+  digitalWrite(LED_AZUL, LOW);
+}
+
+void estadoNormal() {
+  ledsOff();
+  digitalWrite(LED_VERDE, HIGH);
+  noTone(BUZZER);
+}
+
+void estadoAdvertencia() {
+  ledsOff();
+  digitalWrite(LED_AZUL, HIGH);
+  noTone(BUZZER);
+}
+
+void estadoAlarma() {
+  ledsOff();
+  digitalWrite(LED_ROJO, HIGH);
+  tone(BUZZER, 2000);
+}
+
+void leerSensores() {
+  humedad = dht.readHumidity();
+  temperaturaDHT = dht.readTemperature();
+
+  temperaturaBMP = bmp.readTemperature();
+  presion = bmp.readPressure() / 100.0;  // hPa
+
+  int valorPot = analogRead(POT_PIN);
+  co2 = map(valorPot, 0, 1023, 300, 1200);
+}
+
+void evaluarAlertas() {
+  bool advertencia = false;
+  bool alarma = false;
+
+  if (temperaturaDHT >= umbralTemp || humedad >= umbralHum || co2 >= umbralCO2) {
+    advertencia = true;
+  }
+
+  if (temperaturaDHT >= (umbralTemp + 3) || humedad >= (umbralHum + 10) || co2 >= (umbralCO2 + 150)) {
+    alarma = true;
+  }
+
+  if (alarma) {
+    estadoAlarma();
+  } else if (advertencia) {
+    estadoAdvertencia();
+  } else {
+    estadoNormal();
+  }
+}
+
+void mostrarPantallaPrincipal() {
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("T:");
+  lcd.print(temperaturaDHT, 1);
+  lcd.print("C H:");
+  lcd.print(humedad, 0);
+  lcd.print("%");
+
+  lcd.setCursor(0, 1);
+  lcd.print("CO2:");
+  lcd.print(co2);
+  lcd.print(" P:");
+  lcd.print((int)presion);
+}
+
+void mostrarPantallaSecundaria() {
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("BMP T:");
+  lcd.print(temperaturaBMP, 1);
+  lcd.print("C");
+
+  lcd.setCursor(0, 1);
+  lcd.print("LimCO2:");
+  lcd.print(umbralCO2);
+}
+
+void leerBotones() {
+  if (millis() - ultimoBoton < debounce) return;
+
+  if (digitalRead(BTN_UP) == LOW) {
+    umbralCO2 += 10;
+    ultimoBoton = millis();
+  }
+
+  if (digitalRead(BTN_DOWN) == LOW) {
+    umbralCO2 -= 10;
+    if (umbralCO2 < 300) umbralCO2 = 300;
+    ultimoBoton = millis();
+  }
+
+  if (digitalRead(BTN_MODE) == LOW) {
+    pantalla++;
+    if (pantalla > 1) pantalla = 0;
+    ultimoBoton = millis();
+  }
+}
+
+void imprimirSerial() {
+  Serial.print("Temp DHT: ");
+  Serial.print(temperaturaDHT);
+  Serial.print(" C | Humedad: ");
+  Serial.print(humedad);
+  Serial.print(" % | Temp BMP: ");
+  Serial.print(temperaturaBMP);
+  Serial.print(" C | Presion: ");
+  Serial.print(presion);
+  Serial.print(" hPa | CO2 sim: ");
+  Serial.println(co2);
+}
+
+// --------------------
+// SETUP
+// --------------------
+void setup() {
+  Serial.begin(9600);
+
+  pinMode(LED_ROJO, OUTPUT);
+  pinMode(LED_VERDE, OUTPUT);
+  pinMode(LED_AZUL, OUTPUT);
+
+  pinMode(BUZZER, OUTPUT);
+
+  pinMode(BTN_UP, INPUT_PULLUP);
+  pinMode(BTN_DOWN, INPUT_PULLUP);
+  pinMode(BTN_MODE, INPUT_PULLUP);
+
+  dht.begin();
+
+  lcd.init();
+  lcd.backlight();
+
+  if (!bmp.begin(0x76)) {
+    if (!bmp.begin(0x77)) {
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("BMP280 no ok");
+      while (1);
+    }
+  }
+
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Iniciando...");
+  delay(1500);
+}
+
+// --------------------
+// LOOP
+// --------------------
+void loop() {
+  leerBotones();
+
+  if (millis() - ultimoTiempoLectura >= intervaloLectura) {
+    ultimoTiempoLectura = millis();
+
+    leerSensores();
+    evaluarAlertas();
+    imprimirSerial();
+
+    if (pantalla == 0) {
+      mostrarPantallaPrincipal();
+    } else {
+      mostrarPantallaSecundaria();
+    }
+  }
+}
